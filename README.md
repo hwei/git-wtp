@@ -1,0 +1,77 @@
+# git-wtp
+
+A lightweight, persistent **Git Worktree Pool CLI** (`git-wtp` / `git wtp`) for developers and coding agents.
+
+`git-wtp` manages a fixed pool of reusable Git worktrees so you don't have to repeatedly create/delete directories or rebuild large caches (such as Unity `Library/` or `node_modules/`). Allocation state is derived directly from Git's native per-worktree config and checked-out branches—no daemon, server, or database required.
+
+## Installation
+
+Using [`uv`](https://docs.astral.sh/uv/):
+
+```sh
+uv tool install -e .
+```
+
+Once installed, both `git-wtp` and `git wtp` work out of the box.
+
+## Quick Start
+
+1. **Register worktrees** (main worktree `wt-00` and linked worktrees `wt-01`, `wt-02`, ...):
+
+```sh
+cd /path/to/main-worktree
+git wtp register wt-00
+
+cd /path/to/wt-01
+git wtp register wt-01
+```
+
+Each registered worktree gets an exclusive local idle branch (`idle/wt-00`, `idle/wt-01`, ...) stored in Git's native `wt.idleBranch` per-worktree config. `register` does not switch your current branch.
+
+2. **List pool status**:
+
+```sh
+git wtp list
+git wtp list --json
+```
+
+3. **Acquire an idle worktree** for a new task branch:
+
+```sh
+git wtp acquire fix/shader-variant origin/main --json
+```
+
+By default (`--strategy closest`), `acquire` picks the `IDLE` worktree whose `HEAD` has the smallest symmetric commit distance (`git rev-list --count <head>...<base>`) to `<base>`, minimizing checkout file churn and Unity re-import cost. You can also pass `--strategy min-id` or `--id wt-01`.
+
+4. **Release a worktree** back to its idle branch when done:
+
+```sh
+git wtp release
+# or from any worktree:
+git wtp release --id wt-01
+```
+
+`release` preserves your task branch and commits, and refuses to run if the working tree has uncommitted changes or untracked files.
+
+## States
+
+| Status | Meaning | Acquirable |
+|---|---|---|
+| `IDLE` | Registered, on its own `idle/wt-XX` branch, clean working tree, no in-progress Git op | Yes |
+| `BUSY` | Registered, on a task branch | No |
+| `DIRTY` | On its own `idle/wt-XX` branch, but has uncommitted or non-ignored untracked files | No |
+| `BLOCKED` | Detached HEAD, merge/rebase/cherry-pick in progress, locked, prunable, duplicate ID, or wrong idle branch | No |
+| `UNMANAGED` | Not registered in the pool | No |
+
+## Exit Codes
+
+- `0`: Success
+- `1`: Git or environment error
+- `2`: Invalid arguments
+- `3`: No available `IDLE` worktree
+- `4`: Safety precondition not met
+- `5`: Pool lock timeout
+
+## License
+
+MIT
