@@ -39,6 +39,8 @@ git wtp list --json
 
 ```sh
 git wtp acquire fix/shader-variant origin/main --json
+# Preview selection without creating or switching branches:
+git wtp acquire fix/shader-variant origin/main --dry-run
 ```
 
 By default (`--strategy closest`), `acquire` picks the `IDLE` worktree whose `HEAD` has the smallest symmetric commit distance (`git rev-list --count <head>...<base>`) to `<base>`, minimizing checkout file churn and Unity re-import cost. You can also pass `--strategy min-id` or `--id wt-01`.

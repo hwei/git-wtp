@@ -84,6 +84,11 @@ def build_parser() -> argparse.ArgumentParser:
         default="closest",
         help="Selection strategy among IDLE worktrees (default: closest).",
     )
+    p_acq.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview which worktree would be acquired without modifying branches.",
+    )
     p_acq.add_argument("--json", action="store_true", help="Output JSON to stdout.")
 
     # release
@@ -135,11 +140,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 wt_id=args.wt_id,
                 strategy=args.strategy,
                 lock_timeout=args.lock_timeout,
+                dry_run=args.dry_run,
             )
             if args.json:
                 print(json.dumps(res, ensure_ascii=False))
             else:
-                print(f"{res['id']}  {res['branch']}  {res['path']}")
+                prefix = "[dry-run] " if args.dry_run else ""
+                print(f"{prefix}{res['id']}  {res['branch']}  {res['path']}")
             return EXIT_SUCCESS
 
         if args.command == "release":

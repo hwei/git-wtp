@@ -419,8 +419,13 @@ def acquire_worktree(
     wt_id: Optional[str] = None,
     strategy: str = "closest",
     lock_timeout: float = DEFAULT_LOCK_TIMEOUT,
+    dry_run: bool = False,
 ) -> dict[str, object]:
-    """Acquire an IDLE worktree, create `branch` from `base`, and switch to it."""
+    """Acquire an IDLE worktree, create `branch` from `base`, and switch to it.
+
+    When `dry_run` is True, performs all validation and selection without
+    creating `branch` or switching worktree branches.
+    """
     if not branch or branch.startswith(IDLE_PREFIX):
         raise ArgError(
             f"Invalid task branch '{branch}': task branches must not use the '{IDLE_PREFIX}' namespace."
@@ -477,7 +482,8 @@ def acquire_worktree(
                 target = idle_wts[best_idx]
                 selected_distance = best_dist
 
-        git_adapter.switch_create_branch(target.path, branch, base)
+        if not dry_run:
+            git_adapter.switch_create_branch(target.path, branch, base)
 
         return {
             "id": target.id,
@@ -487,6 +493,7 @@ def acquire_worktree(
             "idleBranch": target.idleBranch,
             "strategy": strategy,
             "commitDistance": selected_distance,
+            "dryRun": dry_run,
         }
 
 

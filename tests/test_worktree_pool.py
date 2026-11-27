@@ -253,3 +253,50 @@ def test_incompatible_core_worktree_rejected(tmp_path: Path) -> None:
     rc, _, err = _run_cli(repo, "register", "wt-00")
     assert rc == EXIT_GIT_ENV_ERROR
     assert "core.worktree" in err
+
+
+def test_acquire_dry_run_previews_without_mutating_state(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path, "repo")
+    wt1 = _add_worktree(repo, tmp_path / "wt1", "slot-1")
+
+    (repo / "new.txt").write_text("ahead\n", encoding="utf-8")
+    _git(repo, "add", "new.txt")
+    _git(repo, "commit", "-m", "advance main")
+
+    # wt1 is at main (distance 0), repo is moved back 1 commit (distance 1)
+    _git(wt1, "merge", "--ff-only", "main")
+    _git(repo, "checkout", "-b", "old-slot", "HEAD~1")
+
+    assert _run_cli(repo, "register", "wt-00")[0] == EXIT_SUCCESS
+    assert _run_cli(wt1, "register", "wt-01")[0] == EXIT_SUCCESS
+    _git(repo, "switch", "idle/wt-00")
+    _git(wt1, "switch", "idle/wt-01")
+
+    # Dry run with JSON picks wt-01 (closest) without creating branch or switching
+    rc, out, err = _run_cli(repo, "acquire", "feat/preview", "main", "--dry-run", "--json")
+    assert rc == EXIT_SUCCESS, err
+    data = json.loads(out)
+    assert data["id"] == "wt-01"
+    assert data["branch"] == "feat/preview"
+    assert data["commitDistance"] == 0
+    assert data["dryRun"] is True
+    assert _git(wt1, "branch", "--show-current") == "idle/wt-01"
+    assert _git(repo, "branch", "--list", "feat/preview") == ""
+
+    # Dry run plain text output includes [dry-run] prefix and still leaves state untouched
+    rc, out, err = _run_cli(repo, "acquire", "feat/preview", "main", "--dry-run")
+    assert rc == EXIT_SUCCESS, err
+    assert out.startswith("[dry-run] wt-01  feat/preview  ")
+    assert _git(repo, "branch", "--list", "feat/preview") == ""
+
+    # Dry run with explicit --id
+    rc, out, err = _run_cli(
+        repo, "acquire", "feat/preview", "main", "--id", "wt-00", "--dry-run", "--json"
+    )
+    assert rc == EXIT_SUCCESS, err
+    assert json.loads(out)["id"] == "wt-00"
+    assert _git(repo, "branch", "--show-current") == "idle/wt-00"
+
+    # Validation still fails under --dry-run
+    rc, _, _ = _run_cli(repo, "acquire", "main", "main", "--dry-run")
+    assert rc == EXIT_ARG_ERROR
