@@ -44,6 +44,7 @@ git wtp acquire fix/shader-variant origin/main --dry-run
 ```
 
 By default (`--strategy closest`), `acquire` picks the `IDLE` worktree whose `HEAD` has the smallest symmetric commit distance (`git rev-list --count <head>...<base>`) to `<base>`, minimizing checkout file churn and Unity re-import cost. You can also pass `--strategy min-id` or `--id wt-01`.
+Relative bases such as `HEAD` and `HEAD~1` are resolved in the worktree where you run `acquire`, not in the selected slot. Named branches such as `origin/main` retain Git’s normal upstream tracking behavior.
 
 4. **Release a worktree** back to its idle branch when done:
 

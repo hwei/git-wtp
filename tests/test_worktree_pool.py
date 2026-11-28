@@ -300,3 +300,42 @@ def test_acquire_dry_run_previews_without_mutating_state(tmp_path: Path) -> None
     # Validation still fails under --dry-run
     rc, _, _ = _run_cli(repo, "acquire", "main", "main", "--dry-run")
     assert rc == EXIT_ARG_ERROR
+
+
+@pytest.mark.parametrize("base", ["HEAD", "HEAD~1", "@{-1}"])
+def test_acquire_resolves_revision_in_calling_worktree(tmp_path: Path, base: str) -> None:
+    repo = _init_repo(tmp_path)
+    wt1 = _add_worktree(repo, tmp_path / "wt-01", "slot-1")
+    _git(repo, "commit", "--allow-empty", "-m", "advance caller")
+    _git(repo, "commit", "--allow-empty", "-m", "advance caller again")
+    _git(repo, "switch", "-c", "caller")
+    assert _run_cli(wt1, "register", "wt-01")[0] == EXIT_SUCCESS
+    _git(wt1, "switch", "idle/wt-01")
+
+    expected = _git(repo, "rev-parse", base)
+    assert expected != _git(wt1, "rev-parse", "HEAD")
+    rc, out, err = _run_cli(repo, "acquire", "fix/caller-base", base, "--id", "wt-01", "--json")
+    assert rc == EXIT_SUCCESS, err
+    assert json.loads(out)["base"] == base
+    assert _git(wt1, "branch", "--show-current") == "fix/caller-base"
+    assert _git(wt1, "rev-parse", "HEAD") == expected
+
+
+@pytest.mark.parametrize("auto_setup_merge, upstream", [("true", "origin/main"), ("false", "")])
+def test_acquire_preserves_named_remote_tracking(
+    tmp_path: Path, auto_setup_merge: str, upstream: str
+) -> None:
+    repo = _init_repo(tmp_path)
+    wt1 = _add_worktree(repo, tmp_path / "wt-01", "slot-1")
+    _git(repo, "commit", "--allow-empty", "-m", "advance remote base")
+    _git(repo, "remote", "add", "origin", str(repo))
+    _git(repo, "update-ref", "refs/remotes/origin/main", "main")
+    _git(repo, "config", "branch.autoSetupMerge", auto_setup_merge)
+    assert _run_cli(wt1, "register", "wt-01")[0] == EXIT_SUCCESS
+    _git(wt1, "switch", "idle/wt-01")
+
+    rc, _, err = _run_cli(repo, "acquire", "fix/remote-base", "origin/main", "--id", "wt-01")
+    assert rc == EXIT_SUCCESS, err
+    assert _git(wt1, "rev-parse", "HEAD") == _git(repo, "rev-parse", "origin/main")
+    actual_upstream = _git(repo, "for-each-ref", "--format=%(upstream:short)", "refs/heads/fix/remote-base")
+    assert actual_upstream == upstream

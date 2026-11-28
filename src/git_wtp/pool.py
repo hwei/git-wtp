@@ -483,7 +483,8 @@ def acquire_worktree(
                 selected_distance = best_dist
 
         if not dry_run:
-            git_adapter.switch_create_branch(target.path, branch, base)
+            start_point = git_adapter.acquire_start_point(cwd, base, base_sha)
+            git_adapter.switch_create_branch(target.path, branch, start_point)
 
         return {
             "id": target.id,

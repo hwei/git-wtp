@@ -252,6 +252,35 @@ def rev_parse_commit(cwd: str, ref: str) -> Optional[str]:
     return proc.stdout.strip() or None
 
 
+def acquire_start_point(cwd: str, base: str, base_sha: str) -> str:
+    """Pin caller-relative revisions; keep named refs for Git's tracking rules."""
+    if base == "HEAD":
+        return base_sha
+    proc = run_git_text(
+        ["rev-parse", "--symbolic-full-name", "--verify", "--end-of-options", base],
+        cwd=cwd,
+        check=False,
+    )
+    full_ref = proc.stdout.strip()
+    # HEAD, reflog selectors, and per-worktree refs may mean something different
+    # in the destination. Only keep a direct spelling of a shared named ref.
+    direct_refs = {
+        base,
+        f"refs/{base}",
+        f"refs/heads/{base}",
+        f"refs/remotes/{base}",
+        f"refs/remotes/{base}/HEAD",
+        f"refs/tags/{base}",
+    }
+    if (
+        proc.returncode == 0
+        and full_ref in direct_refs
+        and full_ref.startswith(("refs/heads/", "refs/remotes/", "refs/tags/"))
+    ):
+        return base
+    return base_sha
+
+
 def is_valid_branch_name(cwd: str, branch: str) -> bool:
     """Validate branch name via `git check-ref-format`."""
     proc = run_git_text(
