@@ -96,6 +96,7 @@ git -C <path> switch --no-overwrite-ignore -c <branch> <base>
 默认释放当前 Worktree；指定 ID 时释放对应 Worktree。该命令本身代表用户或获授权 Agent 的释放意图。要求已注册、工作区干净、无进行中的 Git 操作、非 detached HEAD，且专属 idle 分支存在。
 
 ```sh
+git -C <path> branch --no-track -f <idle-branch> HEAD
 git -C <path> switch --no-overwrite-ignore <idle-branch>
 ```
 

@@ -555,6 +555,9 @@ def release_worktree(
             )
 
         previous_branch = target.branch
+        # Repoint the exclusive idle branch to current HEAD before switching so
+        # Git avoids a potentially expensive cross-history working-tree checkout.
+        git_adapter.force_branch_no_track(target.path, target.idleBranch, "HEAD")
         git_adapter.switch_branch(target.path, target.idleBranch)
 
         return {

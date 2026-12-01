@@ -302,8 +302,13 @@ def branch_exists(cwd: str, branch: str) -> bool:
 
 
 def create_branch(wt_path: str, branch: str, start_point: str = "HEAD") -> None:
-    """Create a local branch at `start_point` without checking it out."""
-    run_git_text(["branch", branch, start_point], cwd=wt_path)
+    """Create a local branch at `start_point` without checking it out or tracking."""
+    run_git_text(["branch", "--no-track", branch, start_point], cwd=wt_path)
+
+
+def force_branch_no_track(wt_path: str, branch: str, start_point: str = "HEAD") -> None:
+    """Force-move `branch` to `start_point` without setting upstream tracking."""
+    run_git_text(["branch", "--no-track", "-f", branch, start_point], cwd=wt_path)
 
 
 def switch_create_branch(wt_path: str, branch: str, base: str) -> None:

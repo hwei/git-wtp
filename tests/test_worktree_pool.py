@@ -339,3 +339,30 @@ def test_acquire_preserves_named_remote_tracking(
     assert _git(wt1, "rev-parse", "HEAD") == _git(repo, "rev-parse", "origin/main")
     actual_upstream = _git(repo, "for-each-ref", "--format=%(upstream:short)", "refs/heads/fix/remote-base")
     assert actual_upstream == upstream
+
+
+def test_release_repoints_idle_branch_without_tracking(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    wt1 = _add_worktree(repo, tmp_path / "wt-01", "slot-1")
+    _git(repo, "config", "branch.autoSetupMerge", "always")
+    assert _run_cli(wt1, "register", "wt-01")[0] == EXIT_SUCCESS
+    _git(wt1, "switch", "idle/wt-01")
+    old_idle_sha = _git(wt1, "rev-parse", "idle/wt-01")
+
+    rc, _, err = _run_cli(repo, "acquire", "feat/repoint-test", "main", "--id", "wt-01")
+    assert rc == EXIT_SUCCESS, err
+    (wt1 / "feature.txt").write_text("new work\n", encoding="utf-8")
+    _git(wt1, "add", "feature.txt")
+    _git(wt1, "commit", "-m", "feature commit")
+    task_sha = _git(wt1, "rev-parse", "feat/repoint-test")
+    assert task_sha != old_idle_sha
+
+    rc, _, err = _run_cli(wt1, "release")
+    assert rc == EXIT_SUCCESS, err
+    assert _git(wt1, "branch", "--show-current") == "idle/wt-01"
+    assert _git(wt1, "rev-parse", "idle/wt-01") == task_sha
+    assert _git(wt1, "rev-parse", "feat/repoint-test") == task_sha
+    idle_upstream = _git(
+        repo, "for-each-ref", "--format=%(upstream:short)", "refs/heads/idle/wt-01"
+    )
+    assert idle_upstream == ""
