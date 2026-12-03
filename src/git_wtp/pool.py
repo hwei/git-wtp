@@ -83,7 +83,7 @@ def _id_sort_key(wt: WorktreeInfo) -> tuple[int, int, str, str]:
 
 def _inspect_single_worktree(
     raw: RawWorktree,
-    worktree_config_enabled: bool,
+    idle_branch: Optional[str],
 ) -> WorktreeInfo:
     """Inspect a single RawWorktree (read-only) and derive its initial state."""
     if raw.bare:
@@ -97,22 +97,7 @@ def _inspect_single_worktree(
             head=raw.head,
         )
 
-    idle_branch: Optional[str] = None
-    wt_id: Optional[str] = None
-    if worktree_config_enabled and os.path.isdir(raw.path):
-        try:
-            idle_branch = git_adapter.get_worktree_idle_branch(raw.path)
-        except GitEnvError as exc:
-            return WorktreeInfo(
-                id=None,
-                path=raw.path,
-                status=STATUS_BLOCKED,
-                branch=raw.branch,
-                idleBranch=None,
-                reason=f"Failed to read worktree config: {exc}",
-                head=raw.head,
-            )
-        wt_id = parse_id_from_idle_branch(idle_branch)
+    wt_id = parse_id_from_idle_branch(idle_branch)
 
     # Check path / prunable / locked first
     if raw.prunable is not None:
@@ -254,13 +239,13 @@ def _inspect_single_worktree(
 def inspect_pool(cwd: str) -> list[WorktreeInfo]:
     """Inspect all worktrees in the repository and return sorted WorktreeInfo list."""
     raw_wts = git_adapter.list_worktrees_raw(cwd)
-    wt_config_enabled = git_adapter.is_worktree_config_enabled(cwd)
+    registrations = git_adapter.read_pool_registrations(cwd, raw_wts)
 
     max_workers = max(1, min(8, len(raw_wts)))
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         infos = list(
             executor.map(
-                lambda r: _inspect_single_worktree(r, wt_config_enabled),
+                lambda r: _inspect_single_worktree(r, registrations.get(r.path)),
                 raw_wts,
             )
         )
@@ -332,6 +317,10 @@ def register_worktree(
         # Check existing registration on current worktree
         if current.idleBranch is not None:
             if current.id == wt_id and current.idleBranch == idle_branch:
+                if current.status == STATUS_BLOCKED and any(
+                    info.id == wt_id and info.path != current.path for info in infos
+                ):
+                    raise SafetyError(f"Cannot register worktree: {current.reason}")
                 # Idempotent: ensure idle branch exists
                 created_branch = False
                 if not git_adapter.branch_exists(current.path, idle_branch):
@@ -341,6 +330,7 @@ def register_worktree(
                         )
                     git_adapter.create_branch(current.path, idle_branch, "HEAD")
                     created_branch = True
+                git_adapter.save_pool_registration(current.path, idle_branch)
                 return {
                     "id": wt_id,
                     "path": current.path,
@@ -392,7 +382,7 @@ def register_worktree(
             if not git_adapter.branch_exists(current.path, idle_branch):
                 git_adapter.create_branch(current.path, idle_branch, "HEAD")
                 completed_steps.append(f"created branch '{idle_branch}'")
-            git_adapter.set_worktree_idle_branch(current.path, idle_branch)
+            git_adapter.save_pool_registration(current.path, idle_branch)
             completed_steps.append(f"set wt.idleBranch='{idle_branch}'")
         except Exception as exc:
             steps_msg = (
@@ -483,8 +473,10 @@ def acquire_worktree(
                 selected_distance = best_dist
 
         if not dry_run:
+            git_adapter.save_pool_registration(target.path, target.idleBranch)
             start_point = git_adapter.acquire_start_point(cwd, base, base_sha)
             git_adapter.switch_create_branch(target.path, branch, start_point)
+            git_adapter.set_pool_config(target.path, git_adapter.POOL_ACQUIRED_BASE, base_sha)
 
         return {
             "id": target.id,
@@ -522,6 +514,8 @@ def release_worktree(
             )
 
         if target.status == STATUS_IDLE:
+            git_adapter.save_pool_registration(target.path, target.idleBranch)
+            git_adapter.unset_pool_config(target.path, git_adapter.POOL_ACQUIRED_BASE)
             return {
                 "id": target.id,
                 "path": target.path,
@@ -555,10 +549,12 @@ def release_worktree(
             )
 
         previous_branch = target.branch
+        git_adapter.save_pool_registration(target.path, target.idleBranch)
         # Repoint the exclusive idle branch to current HEAD before switching so
         # Git avoids a potentially expensive cross-history working-tree checkout.
         git_adapter.force_branch_no_track(target.path, target.idleBranch, "HEAD")
         git_adapter.switch_branch(target.path, target.idleBranch)
+        git_adapter.unset_pool_config(target.path, git_adapter.POOL_ACQUIRED_BASE)
 
         return {
             "id": target.id,

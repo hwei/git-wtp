@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -19,6 +20,9 @@ IN_PROGRESS_MARKERS = (
     "sequencer",
     "BISECT_START",
 )
+POOL_CONFIG_FILE = "wt-pool.config"
+POOL_IDLE_BRANCH = "wt.idleBranch"
+POOL_ACQUIRED_BASE = "wt.acquiredBase"
 
 
 @dataclass(frozen=True)
@@ -140,25 +144,86 @@ def check_and_enable_worktree_config(cwd: str) -> None:
     run_git_text(["config", "--local", "extensions.worktreeConfig", "true"], cwd=cwd)
 
 
-def get_worktree_idle_branch(wt_path: str) -> Optional[str]:
-    """Read `wt.idleBranch` from per-worktree config. Returns None if unset."""
-    proc = run_git_text(
-        ["config", "--worktree", "--get", "wt.idleBranch"],
-        cwd=wt_path,
-        check=False,
-    )
-    if proc.returncode != 0:
+def _worktree_git_dir(wt_path: str) -> Path:
+    proc = run_git_text(["rev-parse", "--absolute-git-dir"], cwd=wt_path)
+    return Path(proc.stdout.rstrip("\r\n"))
+
+
+def _read_config_file(path: Path, key: str) -> Optional[str]:
+    if not path.exists():
         return None
-    val = proc.stdout.strip()
-    return val or None
+    proc = run_git_text(["config", "--file", str(path), "--get", key], check=False)
+    if proc.returncode == 1:
+        return None
+    if proc.returncode != 0:
+        raise GitEnvError(f"Cannot read '{key}' from '{path}': {proc.stderr.strip()}")
+    return proc.stdout.strip() or None
 
 
-def set_worktree_idle_branch(wt_path: str, idle_branch: str) -> None:
-    """Write `wt.idleBranch` into per-worktree config."""
-    run_git_text(
-        ["config", "--worktree", "wt.idleBranch", idle_branch],
-        cwd=wt_path,
+def _unset_config_file(path: Path, key: str) -> None:
+    proc = run_git_text(["config", "--file", str(path), "--unset-all", key], check=False)
+    if proc.returncode not in (0, 5):
+        raise GitEnvError(f"Cannot unset '{key}' in '{path}': {proc.stderr.strip()}")
+
+
+def set_pool_config(wt_path: str, key: str, value: str) -> None:
+    path = _worktree_git_dir(wt_path) / POOL_CONFIG_FILE
+    run_git_text(["config", "--file", str(path), key, value])
+
+
+def unset_pool_config(wt_path: str, key: str) -> None:
+    path = _worktree_git_dir(wt_path) / POOL_CONFIG_FILE
+    if path.exists():
+        _unset_config_file(path, key)
+
+
+def read_pool_registrations(cwd: str, worktrees: list[RawWorktree]) -> dict[str, str]:
+    """Read private registrations and fall back to legacy claims."""
+    use_legacy_config = is_worktree_config_enabled(cwd)
+
+    def read_entry(raw: RawWorktree) -> tuple[str, Optional[str], Optional[str]]:
+        git_dir = _worktree_git_dir(raw.path)
+        registered = _read_config_file(git_dir / POOL_CONFIG_FILE, POOL_IDLE_BRANCH)
+        legacy = (
+            _read_config_file(git_dir / "config.worktree", POOL_IDLE_BRANCH)
+            if use_legacy_config
+            else None
+        )
+        return raw.path, registered, legacy
+
+    available = [
+        raw for raw in worktrees
+        if not raw.bare and raw.prunable is None and Path(raw.path).is_dir()
+    ]
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(available)))) as executor:
+        entries = list(executor.map(read_entry, available))
+
+    registered_branches = {registered for _, registered, _ in entries if registered}
+    registrations = {path: registered for path, registered, _ in entries if registered}
+    registrations.update(
+        (path, legacy) for path, registered, legacy in entries
+        if legacy and not registered and legacy not in registered_branches
     )
+    return registrations
+
+
+def save_pool_registration(wt_path: str, idle_branch: str) -> None:
+    """Persist a validated, exclusive registration while holding the pool lock."""
+    git_dir = _worktree_git_dir(wt_path)
+    target = git_dir / POOL_CONFIG_FILE
+    legacy_path = git_dir / "config.worktree"
+    registered = _read_config_file(target, POOL_IDLE_BRANCH)
+    legacy = _read_config_file(legacy_path, POOL_IDLE_BRANCH)
+    if registered != idle_branch:
+        if legacy == idle_branch:
+            acquired_base = _read_config_file(legacy_path, POOL_ACQUIRED_BASE)
+            if acquired_base is not None:
+                run_git_text(["config", "--file", str(target), POOL_ACQUIRED_BASE, acquired_base])
+        # Publish ownership only after any acquired base is saved.
+        run_git_text(["config", "--file", str(target), POOL_IDLE_BRANCH, idle_branch])
+    if legacy:
+        _unset_config_file(legacy_path, POOL_ACQUIRED_BASE)
+        _unset_config_file(legacy_path, POOL_IDLE_BRANCH)
 
 
 def list_worktrees_raw(cwd: str) -> list[RawWorktree]:

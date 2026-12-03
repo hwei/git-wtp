@@ -26,7 +26,9 @@ cd /path/to/wt-01
 git wtp register wt-01
 ```
 
-Each registered worktree gets an exclusive local idle branch (`idle/wt-00`, `idle/wt-01`, ...) stored in Git's native `wt.idleBranch` per-worktree config. `register` does not switch your current branch.
+Each registered worktree gets an exclusive local idle branch (`idle/wt-00`, `idle/wt-01`, ...) recorded in `wt-pool.config` in that worktree's Git administration directory. Git leaves this file behind when creating another worktree, so a plain `git worktree add` starts outside the pool. `register` keeps your current branch checked out.
+
+Upgrade all tools that use the same pool before running `register`, `acquire` or `release`. These commands migrate a unique legacy `wt.idleBranch` registration for the selected worktree under the pool lock. If old metadata already claims the same slot in multiple worktrees, check the paths with `git wtp list` and remove the copied key from each worktree that should be unmanaged with `git -C <path> config --worktree --unset-all wt.idleBranch`. The worktree that owns the slot can then be migrated normally.
 
 2. **List pool status**:
 

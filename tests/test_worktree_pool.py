@@ -61,6 +61,35 @@ def _run_cli(cwd: Path, *args: str) -> tuple[int, str, str]:
     return proc.returncode, proc.stdout, proc.stderr
 
 
+def test_legacy_registration_migration_and_manual_worktree_add(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    _git(repo, "branch", "idle/wt-00")
+    _git(repo, "config", "extensions.worktreeConfig", "true")
+    _git(repo, "config", "--worktree", "wt.idleBranch", "idle/wt-00")
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "config", "--worktree", "wt.acquiredBase", base)
+
+    copied = _add_worktree(repo, tmp_path / "copied", "copied")
+    code, _, error = _run_cli(repo, "release")
+    assert code == EXIT_SAFETY_ERROR
+    assert "Duplicate registration" in error
+    assert _git(repo, "config", "--worktree", "--get", "wt.idleBranch") == "idle/wt-00"
+
+    _git(copied, "config", "--worktree", "--unset-all", "wt.idleBranch")
+    assert _run_cli(repo, "register", "wt-00")[0] == EXIT_SUCCESS
+    metadata = Path(_git(repo, "rev-parse", "--absolute-git-dir")) / "wt-pool.config"
+    assert _git(repo, "config", "--file", str(metadata), "--get", "wt.acquiredBase") == base
+    assert "wt.idlebranch" not in _git(repo, "config", "--worktree", "--name-only", "--list")
+
+    manual = _add_worktree(repo, tmp_path / "manual", "manual")
+    code, listed, error = _run_cli(manual, "list", "--json")
+    assert code == EXIT_SUCCESS, error
+    assert [(row["id"], row["status"]) for row in json.loads(listed)["worktrees"]] == [
+        ("wt-00", "BUSY"), (None, "UNMANAGED"), (None, "UNMANAGED")
+    ]
+    assert _run_cli(repo, "release")[0] == EXIT_SUCCESS
+
+
 def test_register_list_acquire_release_and_closest_strategy(tmp_path: Path) -> None:
     # Include spaces and Unicode in paths
     root = tmp_path / "工作区 space"

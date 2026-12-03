@@ -19,14 +19,13 @@
 
 ## 3. 本地配置
 
-使用 Git 原生 Worktree Config，不提交到 repository：
+登记保存在各 worktree 的 Git 管理目录下的 `wt-pool.config`，由 `git wtp register` 写入。Git 创建新工作树时不会复制该文件。工具通过以下命令定位管理目录。
 
 ```sh
-git config --local extensions.worktreeConfig true
-git config --worktree wt.idleBranch idle/wt-00
+git rev-parse --absolute-git-dir
 ```
 
-另一个 Worktree 对应 idle/wt-01。以 wt.idleBranch 作为注册标记和唯一映射来源，ID 从分支名提取，不依赖目录名称。未注册的 Worktree 不参与分配。
+文件中的 `wt.idleBranch` 绑定专属空闲分支，ID 从分支名提取。未登记的工作树不参与分配。对仍使用旧 `config.worktree` 的槽位，写操作在池锁内迁移本次选中的唯一登记。存在多个旧声明时，先确认实际归属并清除副本。
 
 启用 extensions.worktreeConfig 前检查 core.worktree、core.bare 等配置是否需要迁移；第一版遇到不兼容配置应拒绝并提示人工处理，不自动迁移。要求 Git 支持 worktree config 和 porcelain -z。
 
